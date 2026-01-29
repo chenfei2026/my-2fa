@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>极简 2FA 助手</title>
+    <script src="https://cdn.jsdelivr.net/npm/otpauth@9.1.2/dist/otpauth.umd.min.js"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        :root { --primary: #007aff; --bg: #f2f2f7; --card: #ffffff; --text: #1c1c1e; }
+        @media (prefers-color-scheme: dark) {
+            :root { --bg: #000000; --card: #1c1c1e; --text: #ffffff; }
+        }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; -webkit-tap-highlight-color: transparent; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .card { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 15px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); position: relative; }
+        .account-info { font-size: 14px; color: #8e8e93; margin-bottom: 8px; }
+        .code-row { display: flex; align-items: center; justify-content: space-between; }
+        .code { font-size: 32px; font-weight: 700; color: var(--primary); font-variant-numeric: tabular-nums; letter-spacing: 2px; }
+        .timer-ring { width: 24px; height: 24px; position: relative; }
+        
+        #reader { width: 100%; border-radius: 12px; overflow: hidden; display: none; margin-bottom: 15px; }
+        .fab { position: fixed; bottom: 30px; right: 30px; width: 56px; height: 56px; background: var(--primary); border-radius: 28px; display: flex; align-items: center; justify-content: center; color: white; font-size: 24px; box-shadow: 0 4px 12px rgba(0,122,255,0.4); border: none; cursor: pointer; }
+        .del-btn { position: absolute; top: 10px; right: 10px; background: none; border: none; color: #ff3b30; font-size: 12px; padding: 5px; }
+        .empty-state { text-align: center; margin-top: 100px; color: #8e8e93; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1 style="font-size: 24px; margin: 0;">我的验证码</h1>
+</div>
+
+<div id="reader"></div>
+<div id="accountList"></div>
+
+<div id="empty" class="empty-state">
+    <p>还没有账号，点击下方按钮扫码添加</p >
+</div>
+
+<button class="fab" onclick="toggleScanner()">+</button>
+
+<script>
+    let accounts = JSON.parse(localStorage.getItem('2fa_accounts') || '[]');
+    let html5QrCode;
+
+    function saveAccounts() {
+        localStorage.setItem('2fa_accounts', JSON.stringify(accounts));
+        renderAccounts();
+    }
+
+    async function toggleScanner() {
+        const readerDiv = document.getElementById('reader');
+        if (readerDiv.style.display === 'block') {
+            stopScanner();
+            return;
+        }
+        readerDiv.style.display = 'block';
+        html5QrCode = new Html5Qrcode("reader");
+        try {
+            await html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, onScanSuccess);
+        } catch (err) {
+            alert("请确保在 HTTPS 环境下运行并授予摄像头权限");
+            readerDiv.style.display = 'none';
+        }
+    }
+
+    function stopScanner() {
+        if (html5QrCode) {
+            html5QrCode.stop().then(() => {
+                document.getElementById('reader').style.display = 'none';
+            });
+        }
+    }
+
+    function onScanSuccess(decodedText) {
+        try {
+            const url = new URL(decodedText);
+            const secret = url.searchParams.get("secret");
+            const label = decodeURIComponent(url.pathname.split('/').pop() || '未知账号');
+            if (secret) {
+                accounts.push({ label, secret });
+                saveAccounts();
+                stopScanner();
+            }
+        } catch (e) {
+            alert("无效的 2FA 二维码");
+        }
+    }
+
+    function deleteAccount(index) {
+        if(confirm('确定删除该账号吗？')) {
+            accounts.splice(index, 1);
+            saveAccounts();
+        }
+    }
+
+    function copyToClipboard(text) {
+        navigator.clipboard.writeText(text);
+        // 简单提示
+        const btn = event.currentTarget;
+        const originalColor = btn.style.color;
+        btn.style.color = "#4cd964";
+        setTimeout(() => btn.style.color = originalColor, 1000);
+    }
+
+    function renderAccounts() {
+        const list = document.getElementById('accountList');
+        const empty = document.getElementById('empty');
+        list.innerHTML = '';
+        empty.style.display = accounts.length ? 'none' : 'block';
+
+        accounts.forEach((acc, index) => {
+            const totp = new OTPAuth.TOTP({ secret: acc.secret });
+            const code = totp.generate();
+            const seconds = 30 - (Math.floor(Date.now() / 1000) % 30);
+
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.onclick = () => copyToClipboard(code);
+            card.innerHTML = `
+                <button class="del-btn" onclick="event.stopPropagation(); deleteAccount(${index})">删除</button>
+                <div class="account-info">${acc.label}</div>
+                <div class="code-row">
+                    <div class="code">${code.slice(0,3)} ${code.slice(3)}</div>
+                    <div style="font-size: 12px; color: #8e8e93;">${seconds}s</div>
+                </div>
+            `;
+            list.appendChild(card);
+        });
+    }
+
+    setInterval(renderAccounts, 1000);
+    renderAccounts();
+</script>
+
+</body>
+</html>
